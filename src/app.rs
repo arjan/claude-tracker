@@ -317,7 +317,7 @@ impl AppState {
         {
             // Persist to keyring
             if let Err(e) = self.keyring.set_session_key(account_name, &raw_credential) {
-                eprintln!("[refresh] Failed to persist refreshed token: {e}");
+                crate::log_debug!("[refresh] Failed to persist refreshed token: {e}");
             }
             account.cached_token = Some(raw_credential);
         }

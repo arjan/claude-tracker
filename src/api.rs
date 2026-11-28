@@ -62,7 +62,7 @@ async fn fetch_with_refresh(
     if result.is_err() && *auth_method == AuthMethod::OAuth {
         if let Some(ref raw) = cached_token {
             if let Some(refresh_tok) = oauth::extract_refresh_token(raw) {
-                eprintln!("[refresh] Attempting token refresh for {account_name}...");
+                crate::log_debug!("[refresh] Attempting token refresh for {account_name}...");
                 if let Ok(refreshed) = oauth::refresh_access_token(&refresh_tok).await {
                     let new_cred = oauth::update_credential_json(
                         raw,
@@ -70,7 +70,7 @@ async fn fetch_with_refresh(
                         refreshed.refresh_token.as_deref(),
                         refreshed.expires_at,
                     );
-                    eprintln!("[refresh] Token refreshed for {account_name}");
+                    crate::log_debug!("[refresh] Token refreshed for {account_name}");
 
                     // Tell the app to persist the new credential
                     let _ = tx.send(Event::TokenRefreshed {
@@ -86,7 +86,7 @@ async fn fetch_with_refresh(
                     });
                     return;
                 }
-                eprintln!("[refresh] Refresh failed for {account_name}");
+                crate::log_debug!("[refresh] Refresh failed for {account_name}");
             }
         }
     }
@@ -169,7 +169,7 @@ async fn do_oauth_import() -> anyhow::Result<Vec<crate::event::OAuthImportData>>
 
         // Access token expired — try refreshing before giving up
         if let Some(refresh_tok) = oauth::extract_refresh_token(&raw_credential) {
-            eprintln!("[import] Access token expired, attempting refresh...");
+            crate::log_debug!("[import] Access token expired, attempting refresh...");
             if let Ok(refreshed) = oauth::refresh_access_token(&refresh_tok).await {
                 let new_cred = oauth::update_credential_json(
                     &raw_credential,
@@ -179,7 +179,7 @@ async fn do_oauth_import() -> anyhow::Result<Vec<crate::event::OAuthImportData>>
                 );
                 match oauth::fetch_profile(&refreshed.access_token).await {
                     Ok(profile) => {
-                        eprintln!("[import] Refreshed token for {}", profile.email);
+                        crate::log_debug!("[import] Refreshed token for {}", profile.email);
                         results.push(crate::event::OAuthImportData {
                             name: profile.email,
                             org_id: profile.org_id,
@@ -248,7 +248,7 @@ async fn do_oauth_login() -> anyhow::Result<crate::event::OAuthImportData> {
         .await
         .map_err(|e| anyhow::anyhow!("Login callback failed: {e}"))?;
 
-    eprintln!("[login] Callback received, exchanging code for tokens...");
+    crate::log_debug!("[login] Callback received, exchanging code for tokens...");
 
     // Exchange authorization code for tokens
     let client = http_client();
@@ -269,7 +269,7 @@ async fn do_oauth_login() -> anyhow::Result<crate::event::OAuthImportData> {
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        eprintln!("[login] Token exchange failed: HTTP {status} | body: {body}");
+        crate::log_debug!("[login] Token exchange failed: HTTP {status} | body: {body}");
         return Err(anyhow::anyhow!("Token exchange failed: HTTP {status}"));
     }
 
@@ -285,7 +285,7 @@ async fn do_oauth_login() -> anyhow::Result<crate::event::OAuthImportData> {
         .unwrap_or(28800);
     let expires_at = chrono::Utc::now().timestamp_millis() + (expires_in * 1000);
 
-    eprintln!("[login] Token obtained, identifying account...");
+    crate::log_debug!("[login] Token obtained, identifying account...");
 
     // Identify the account
     let profile = oauth::fetch_profile(access_token).await?;
@@ -300,7 +300,7 @@ async fn do_oauth_login() -> anyhow::Result<crate::event::OAuthImportData> {
     })
     .to_string();
 
-    eprintln!("[login] Logged in as {}", profile.email);
+    crate::log_debug!("[login] Logged in as {}", profile.email);
 
     Ok(crate::event::OAuthImportData {
         name: profile.email,
@@ -317,7 +317,7 @@ async fn do_oauth_login() -> anyhow::Result<crate::event::OAuthImportData> {
 fn open_auth_browser(auth_url: &str, state: &str) -> anyhow::Result<()> {
     let tmp_profile =
         std::env::temp_dir().join(format!("claude-tracker-login-{}", &state[..8]));
-    eprintln!(
+    crate::log_debug!(
         "[login] Opening browser with temp profile: {}",
         tmp_profile.display()
     );
@@ -407,7 +407,7 @@ pub fn spawn_detect_logged_in(app: &AppState, tx: &mpsc::UnboundedSender<Event>)
         })
         .await
         .unwrap_or_else(|e| {
-            eprintln!("detect_logged_in task panicked: {e}");
+            crate::log_debug!("detect_logged_in task panicked: {e}");
             None
         });
 
@@ -442,7 +442,7 @@ async fn fetch_usage_session_key(session_key: &str, org_id: &str) -> anyhow::Res
             .and_then(|v| v.to_str().ok())
             .map(|s| s.to_string());
         let body = resp.text().await.unwrap_or_default();
-        eprintln!(
+        crate::log_debug!(
             "[session/usage] HTTP {status} | retry-after: {} | body: {}",
             retry_after.as_deref().unwrap_or("none"),
             &body[..body.len().min(500)],

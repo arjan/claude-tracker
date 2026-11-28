@@ -4,6 +4,7 @@ mod config;
 mod error;
 mod event;
 mod keyring_store;
+mod logging;
 mod oauth;
 mod ui;
 

@@ -223,7 +223,7 @@ pub async fn fetch_profile(access_token: &str) -> anyhow::Result<OAuthProfile> {
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        eprintln!(
+        crate::log_debug!(
             "[oauth/profile] HTTP {status} | body: {}",
             &body[..body.len().min(500)],
         );
@@ -274,7 +274,7 @@ pub async fn fetch_oauth_usage(access_token: &str) -> anyhow::Result<UsageData> 
             .and_then(|v| v.to_str().ok())
             .map(|s| s.to_string());
         let body = resp.text().await.unwrap_or_default();
-        eprintln!(
+        crate::log_debug!(
             "[oauth/usage] HTTP {status} | retry-after: {} | body: {}",
             retry_after.as_deref().unwrap_or("none"),
             &body[..body.len().min(500)],
@@ -290,7 +290,7 @@ pub async fn fetch_oauth_usage(access_token: &str) -> anyhow::Result<UsageData> 
     }
 
     let raw_body = resp.text().await?;
-    eprintln!("[oauth/usage] raw response: {}", &raw_body[..raw_body.len().min(1000)]);
+    crate::log_debug!("[oauth/usage] raw response: {}", &raw_body[..raw_body.len().min(1000)]);
     let body: serde_json::Value = serde_json::from_str(&raw_body)?;
 
     let five_hour = body
@@ -347,7 +347,7 @@ pub async fn refresh_access_token(refresh_token: &str) -> anyhow::Result<Refresh
     let status = resp.status();
     if !status.is_success() {
         let body = resp.text().await.unwrap_or_default();
-        eprintln!(
+        crate::log_debug!(
             "[oauth/refresh] HTTP {status} | body: {}",
             &body[..body.len().min(500)],
         );
