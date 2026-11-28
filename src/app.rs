@@ -29,7 +29,7 @@ pub struct AccountState {
     pub usage: Option<UsageData>,
     pub status: AccountStatus,
     pub last_fetched: Option<DateTime<Utc>>,
-    /// Cached token loaded from keyring at startup/import — avoids keychain prompts on every poll.
+    /// Cached token loaded from keyring at startup/import — avoids keyring prompts on every poll.
     pub cached_token: Option<String>,
 }
 
@@ -92,7 +92,7 @@ pub struct AppState {
     pub input_fields: InputFields,
     pub poll_interval_secs: u64,
     pub keyring: Arc<dyn KeyringBackend>,
-    /// Which account name matches the token currently in Claude Code's keychain.
+    /// Which account name matches the token currently used by Claude Code.
     pub logged_in_account: Option<String>,
 }
 
@@ -703,7 +703,7 @@ mod tests {
 
         let mut app = test_app(&["OldName"], mock.clone());
 
-        // Now make set fail (simulating keychain write failure)
+        // Now make set fail (simulating keyring write failure)
         *mock.fail_on_set.lock().unwrap() = true;
 
         // Try to rename OldName -> NewName

@@ -14,11 +14,23 @@ serde_json = "1.0"
 toml = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6.0"
-keyring = { version = "3", features = ["apple-native"] }
 anyhow = "1.0"
 thiserror = "2.0"
 anthropic-auth = { version = "0.1.1", features = ["async", "callback-server"] }
 rand = "0.8"
-webbrowser = "1.1.0"
 url = "2.5.8"
 oauth2 = "5"
+
+# Credential storage backends are platform-specific:
+# - macOS: Keychain (Security framework)
+# - Linux: Secret Service (GNOME Keyring / XDG) via DBus
+# - Other: in-memory mock (compiles, but doesn't persist)
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(not(any(target_os = "macos", target_os = "linux")))'.dependencies]
+keyring = { version = "3" }
+webbrowser = "1.1.0"

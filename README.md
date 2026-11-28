@@ -19,7 +19,7 @@ Built with Rust + [ratatui](https://github.com/ratatui/ratatui). Designed for pe
 3. **Countdown timers tick locally** — once fetched, reset times are accurate without re-polling
 4. **Auto-clear on reset** — when a countdown expires, usage drops to 0% immediately (no poll needed)
 5. **Auto-refresh tokens** — expired access tokens are refreshed automatically using stored refresh tokens
-6. **Logged In detection** — shows which account matches Claude Code's current keychain token
+6. **Logged In detection** — shows which account matches Claude Code's current token
 7. **Mark active account** — cosmetic marker for which account you intend to use
 
 ## Adding Accounts
@@ -32,7 +32,7 @@ Each `L` opens an isolated browser profile so you can log into different account
 
 ### Import from Claude Code
 
-Press `i` to import the account currently logged into Claude Code. This reads Claude Code's keychain entry and identifies the account. Useful if you're already authenticated.
+Press `i` to import the account currently logged into Claude Code. On macOS this reads Claude Code's Keychain entry; on Linux it reads `~/.claude/.credentials.json` (plus any `~/.claude-profiles/*/.credentials.json` profiles, e.g. your `cle` alias). Identifies the account and imports it. Useful if you're already authenticated.
 
 ### Manual (Session Key)
 
@@ -56,10 +56,10 @@ Tokens obtained via `L` are independent of Claude Code's tokens, so Claude Code'
 | Data | Location | Notes |
 |------|----------|-------|
 | Account names + org IDs | `~/.config/claude-tracker/config.toml` | No secrets |
-| OAuth credentials | macOS Keychain under `claude-tracker` service | Per-account, includes refresh token |
-| Claude Code's own credentials | macOS Keychain under `Claude Code-credentials` service | Read-only (used by `i` import) |
+| OAuth credentials | System keyring under `claude-tracker` service | Per-account, includes refresh token. macOS Keychain / Linux Secret Service (GNOME Keyring) |
+| Claude Code's own credentials | macOS Keychain (`Claude Code-credentials`) / Linux `~/.claude/.credentials.json` | Read-only (used by `i` import) |
 
-**Nothing is stored in plaintext on disk.** All tokens live in the macOS Keychain.
+**Nothing is stored in plaintext on disk.** All tokens live in the system keyring (on macOS) or the Secret Service (on Linux). Note: Claude Code *itself* keeps its OAuth tokens in a plaintext `.credentials.json` on Linux; the tracker only reads that file, it never writes it.
 
 ## Install
 
@@ -75,7 +75,7 @@ Binary will be at `target/release/claude-tracker`.
 
 | Status | Meaning |
 |--------|---------|
-| **Logged In** | This account's token matches Claude Code's current keychain entry |
+| **Logged In** | This account's token matches Claude Code's current token |
 | **Live** | Data fetched within the last 2 minutes |
 | **5m ago** | Data is stale (last fetched 5 minutes ago) |
 | **Expired — re-import (i)** | Token expired and refresh failed |
@@ -92,7 +92,7 @@ Binary will be at `target/release/claude-tracker`.
 | `r` | Refresh all accounts |
 | `R` | Refresh selected account |
 | `L` | OAuth login (opens browser, adds account) |
-| `i` | Import from Claude Code keychain |
+| `i` | Import from Claude Code (Keychain on macOS, `.credentials.json` on Linux) |
 | `s` / `Enter` | Mark selected account as active (cosmetic) |
 | `a` | Add account manually (session key + org ID) |
 | `e` | Edit account |
@@ -119,6 +119,6 @@ Config writes are atomic (temp file + rename) to prevent corruption if the app c
 
 ## Dependencies
 
-- macOS (uses Keychain for credential storage)
+- macOS (Keychain) or Linux (Secret Service / GNOME Keyring) for credential storage
 - Rust 2021 edition
-- Google Chrome (for OAuth login flow)
+- Google Chrome / Chromium (for the OAuth login flow; falls back to your default browser)

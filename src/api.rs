@@ -133,7 +133,7 @@ fn humanize_error(e: &anyhow::Error) -> String {
     }
 }
 
-/// Import OAuth credentials from Claude Code's keychain, identify the account,
+/// Import OAuth credentials from Claude Code, identify the account,
 /// and send the result back.
 pub fn spawn_oauth_import(tx: &mpsc::UnboundedSender<Event>) {
     let tx = tx.clone();
@@ -146,7 +146,7 @@ pub fn spawn_oauth_import(tx: &mpsc::UnboundedSender<Event>) {
 }
 
 async fn do_oauth_import() -> anyhow::Result<Vec<crate::event::OAuthImportData>> {
-    // Read all Claude Code raw credentials from macOS Keychain
+    // Read all Claude Code raw credentials (Keychain on macOS, files on Linux)
     // (default + alternate config-directory instances)
     let credentials = oauth::read_all_claude_code_credentials()?;
 
@@ -239,22 +239,9 @@ async fn do_oauth_login() -> anyhow::Result<crate::event::OAuthImportData> {
     let expected_state = state.clone();
     let callback_future = run_callback_server(CALLBACK_PORT, &expected_state);
 
-    // Use a temporary Chrome profile so each login gets a completely isolated session
-    let tmp_profile = std::env::temp_dir().join(format!("claude-tracker-login-{}", &state[..8]));
-    eprintln!("[login] Opening browser with temp profile: {}", tmp_profile.display());
-    let _opened = std::process::Command::new("open")
-        .args([
-            "-na", "Google Chrome", "--args",
-            &format!("--user-data-dir={}", tmp_profile.display()),
-            "--no-first-run",
-            "--no-default-browser-check",
-            auth_url.as_str(),
-        ])
-        .spawn()
-        .or_else(|_| {
-            std::process::Command::new("open").arg(auth_url.as_str()).spawn()
-        })
-        .map_err(|e| anyhow::anyhow!("Failed to open browser: {e}"))?;
+    // Use a temporary Chrome/Chromium profile so each login gets a completely
+    // isolated session (no cookie conflicts between accounts).
+    open_auth_browser(auth_url.as_str(), &state)?;
 
     // Wait for the callback (user authenticates in browser, Anthropic redirects to localhost)
     let callback = callback_future
@@ -322,8 +309,79 @@ async fn do_oauth_login() -> anyhow::Result<crate::event::OAuthImportData> {
     })
 }
 
-/// Detect which account matches the token currently in Claude Code's keychain.
-/// Compares cached tokens in memory — only one `security` CLI call for Claude Code's keychain.
+/// Open the OAuth authorization URL in a browser.
+///
+/// Uses an isolated Chrome/Chromium profile so each login gets a clean cookie
+/// jar. Falls back to the system default browser when no Chrome-family browser
+/// is available.
+fn open_auth_browser(auth_url: &str, state: &str) -> anyhow::Result<()> {
+    let tmp_profile =
+        std::env::temp_dir().join(format!("claude-tracker-login-{}", &state[..8]));
+    eprintln!(
+        "[login] Opening browser with temp profile: {}",
+        tmp_profile.display()
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .args([
+                "-na",
+                "Google Chrome",
+                "--args",
+                &format!("--user-data-dir={}", tmp_profile.display()),
+                "--no-first-run",
+                "--no-default-browser-check",
+                auth_url,
+            ])
+            .spawn()
+            .or_else(|_| std::process::Command::new("open").arg(auth_url).spawn())
+            .map_err(|e| anyhow::anyhow!("Failed to open browser: {e}"))?;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        const CHROME_BINS: &[&str] = &[
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "chromium-browser",
+            "brave-browser",
+        ];
+        let mut opened = false;
+        for bin in CHROME_BINS {
+            let spawned = std::process::Command::new(bin)
+                .args([
+                    &format!("--user-data-dir={}", tmp_profile.display()),
+                    "--no-first-run",
+                    "--no-default-browser-check",
+                    auth_url,
+                ])
+                .spawn();
+            if spawned.is_ok() {
+                opened = true;
+                break;
+            }
+        }
+        if !opened {
+            std::process::Command::new("xdg-open")
+                .arg(auth_url)
+                .spawn()
+                .map_err(|e| anyhow::anyhow!("Failed to open browser: {e}"))?;
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        webbrowser::open(auth_url)
+            .map_err(|e| anyhow::anyhow!("Failed to open browser: {e}"))?;
+    }
+
+    Ok(())
+}
+
+/// Detect which account matches the token currently used by Claude Code.
+/// Compares cached tokens in memory — only one read of Claude Code's own credentials.
 pub fn spawn_detect_logged_in(app: &AppState, tx: &mpsc::UnboundedSender<Event>) {
     let tx = tx.clone();
     let oauth_accounts: Vec<(String, String)> = app

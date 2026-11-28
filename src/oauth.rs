@@ -16,21 +16,22 @@ pub struct OAuthProfile {
     pub org_id: String,
 }
 
-/// Read Claude Code's access token from the default macOS Keychain entry.
+/// Read Claude Code's access token for the current (default) instance.
 pub fn read_claude_code_access_token() -> anyhow::Result<String> {
-    read_keychain_token("Claude Code-credentials")
+    let raw = read_primary_credential()?;
+    parse_access_token(&raw)
 }
 
-/// Read all Claude Code raw credentials from macOS Keychain.
+/// Read all Claude Code credentials (default instance + alternate profiles),
+/// deduplicated by access token.
 ///
-/// Claude Code uses per-config-directory keychain entries:
-/// - Default: `"Claude Code-credentials"`
-/// - Alternate: `"Claude Code-credentials-{hash}"` where hash = first 8 chars of sha256(config_dir)
-///
-/// Returns deduplicated raw credential JSON strings (preserving refresh tokens).
+/// Returns raw credential JSON strings in the `{"claudeAiOauth": {...}}` shape
+/// the rest of the app understands. On macOS this enumerates Keychain entries;
+/// on Linux it reads `.credentials.json` files from the default config dir and
+/// every `~/.claude-profiles/<name>/` directory.
 pub fn read_all_claude_code_credentials() -> anyhow::Result<Vec<String>> {
-    let service_names = discover_credential_services()?;
-    if service_names.is_empty() {
+    let raws = read_all_credentials()?;
+    if raws.is_empty() {
         return Err(anyhow::anyhow!(
             "No Claude Code credentials found. Log into Claude Code first."
         ));
@@ -38,27 +39,48 @@ pub fn read_all_claude_code_credentials() -> anyhow::Result<Vec<String>> {
 
     let mut credentials = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for svc in &service_names {
-        if let Ok(raw) = read_keychain_raw(svc) {
-            // Dedup by access token, but keep full raw credential
-            if let Ok(access) = parse_access_token(&raw) {
-                if seen.insert(access) {
-                    credentials.push(raw);
-                }
+    for raw in raws {
+        // Dedup by access token, but keep full raw credential
+        if let Ok(access) = parse_access_token(&raw) {
+            if seen.insert(access) {
+                credentials.push(raw);
             }
         }
     }
 
     if credentials.is_empty() {
         return Err(anyhow::anyhow!(
-            "Found {} keychain entries but none contained a valid token.",
-            service_names.len()
+            "Found Claude Code credentials but none contained a valid token."
         ));
     }
     Ok(credentials)
 }
 
+// ---------------------------------------------------------------------------
+// Platform-specific credential discovery
+// ---------------------------------------------------------------------------
+
+/// The credential for the instance Claude Code is currently logged into.
+#[cfg(target_os = "macos")]
+fn read_primary_credential() -> anyhow::Result<String> {
+    read_keychain_raw("Claude Code-credentials")
+}
+
+/// All credentials found on the system (Keychain entries).
+#[cfg(target_os = "macos")]
+fn read_all_credentials() -> anyhow::Result<Vec<String>> {
+    let service_names = discover_credential_services()?;
+    let mut out = Vec::new();
+    for svc in &service_names {
+        if let Ok(raw) = read_keychain_raw(svc) {
+            out.push(raw);
+        }
+    }
+    Ok(out)
+}
+
 /// Discover all `Claude Code-credentials*` service names in the login keychain.
+#[cfg(target_os = "macos")]
 fn discover_credential_services() -> anyhow::Result<Vec<String>> {
     let output = std::process::Command::new("security")
         .args(["dump-keychain"])
@@ -81,13 +103,8 @@ fn discover_credential_services() -> anyhow::Result<Vec<String>> {
     Ok(services)
 }
 
-/// Read a single access token from a specific keychain service name.
-fn read_keychain_token(service: &str) -> anyhow::Result<String> {
-    let raw = read_keychain_raw(service)?;
-    parse_access_token(&raw)
-}
-
 /// Read the raw credential string from a keychain service (preserving all fields).
+#[cfg(target_os = "macos")]
 fn read_keychain_raw(service: &str) -> anyhow::Result<String> {
     let output = std::process::Command::new("security")
         .args(["find-generic-password", "-s", service, "-w"])
@@ -104,6 +121,77 @@ fn read_keychain_raw(service: &str) -> anyhow::Result<String> {
     let raw = String::from_utf8(output.stdout)
         .map_err(|e| anyhow::anyhow!("Invalid UTF-8 in keychain data: {e}"))?;
     Ok(raw.trim().to_string())
+}
+
+/// The credential for the instance Claude Code is currently logged into.
+#[cfg(target_os = "linux")]
+fn read_primary_credential() -> anyhow::Result<String> {
+    let dir = default_claude_config_dir()?;
+    read_credentials_file(&dir.join(".credentials.json"))
+}
+
+/// All credentials found on the system (`.credentials.json` files).
+#[cfg(target_os = "linux")]
+fn read_all_credentials() -> anyhow::Result<Vec<String>> {
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+
+    // Default instance (~/.claude, or $CLAUDE_CONFIG_DIR when set).
+    if let Ok(dir) = default_claude_config_dir() {
+        paths.push(dir.join(".credentials.json"));
+    }
+
+    // Alternate profiles under ~/.claude-profiles/<name>/.credentials.json.
+    if let Some(home) = dirs::home_dir() {
+        let profiles_dir = home.join(".claude-profiles");
+        if let Ok(entries) = std::fs::read_dir(&profiles_dir) {
+            for entry in entries.flatten() {
+                let candidate = entry.path().join(".credentials.json");
+                if candidate.is_file() {
+                    paths.push(candidate);
+                }
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut seen_paths = std::collections::HashSet::new();
+    for path in paths {
+        if seen_paths.insert(path.clone()) {
+            if let Ok(raw) = read_credentials_file(&path) {
+                out.push(raw);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Resolve the active Claude Code config directory.
+#[cfg(target_os = "linux")]
+fn default_claude_config_dir() -> anyhow::Result<std::path::PathBuf> {
+    if let Ok(dir) = std::env::var("CLAUDE_CONFIG_DIR") {
+        if !dir.is_empty() {
+            return Ok(std::path::PathBuf::from(dir));
+        }
+    }
+    let home = dirs::home_dir().ok_or_else(|| anyhow::anyhow!("No home directory found"))?;
+    Ok(home.join(".claude"))
+}
+
+/// Extract the `claudeAiOauth` object from a Claude Code `.credentials.json`
+/// file and re-serialize it in the shape the rest of the app expects.
+#[cfg(target_os = "linux")]
+fn read_credentials_file(path: &std::path::Path) -> anyhow::Result<String> {
+    let contents = std::fs::read_to_string(path)
+        .map_err(|e| anyhow::anyhow!("Failed to read {}: {e}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_str(&contents)
+        .map_err(|e| anyhow::anyhow!("Invalid JSON in {}: {e}", path.display()))?;
+    if let Some(oauth) = value.get("claudeAiOauth") {
+        serde_json::to_string(&serde_json::json!({ "claudeAiOauth": oauth }))
+            .map_err(Into::into)
+    } else {
+        // No claudeAiOauth wrapper; return the raw file (may be a legacy shape).
+        Ok(contents)
+    }
 }
 
 fn parse_access_token(json_str: &str) -> anyhow::Result<String> {
@@ -392,6 +480,33 @@ pub(crate) fn parse_resets_at(bucket: &serde_json::Value) -> Option<chrono::Date
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn read_credentials_file_extracts_claude_ai_oauth_only() {
+        let dir = std::env::temp_dir().join("claude-tracker-test-creds");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(".credentials.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "mcpOAuth": {"members|foo": {"accessToken": "mcp-token"}},
+                "claudeAiOauth": {"accessToken": "sk-ant-oat01-xxx", "refreshToken": "sk-ant-ort01-yyy", "expiresAt": 123}
+            }"#,
+        )
+        .unwrap();
+
+        let raw = read_credentials_file(&path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert!(v.get("claudeAiOauth").is_some(), "claudeAiOauth must survive");
+        assert!(v.get("mcpOAuth").is_none(), "mcpOAuth must not leak into the stored credential");
+        assert_eq!(v["claudeAiOauth"]["accessToken"], "sk-ant-oat01-xxx");
+
+        // Round-trips through the same parser used by the import flow.
+        assert_eq!(parse_access_token(&raw).unwrap(), "sk-ant-oat01-xxx");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn parse_access_token_wrapped_format() {

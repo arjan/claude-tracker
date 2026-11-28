@@ -11,7 +11,7 @@ pub trait KeyringBackend: Send + Sync {
     fn delete_session_key(&self, account_name: &str) -> Result<(), TrackerError>;
 }
 
-/// Real keyring backend that uses macOS Keychain.
+/// Real keyring backend (macOS Keychain / Linux Secret Service).
 pub struct SystemKeyring;
 
 impl KeyringBackend for SystemKeyring {
